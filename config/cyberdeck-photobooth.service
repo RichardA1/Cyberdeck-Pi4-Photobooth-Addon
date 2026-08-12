@@ -1,0 +1,25 @@
+[Unit]
+Description=Cyberdeck Photobooth capture daemon
+Documentation=file:/opt/cyberdeck-photobooth/README.md
+# The daemon writes to the same framebuffer the panel does, so it must come
+# up after cyberdeck-panel.service. It reads from mosquitto for its trigger
+# but does not require it — the connect loop retries.
+After=network-online.target cyberdeck-panel.service mosquitto.service
+Wants=cyberdeck-panel.service mosquitto.service
+
+[Service]
+Type=simple
+# Root because we write to /dev/fb0 and to /run/cyberdeck-pi4/.
+User=root
+WorkingDirectory=/opt/cyberdeck-photobooth
+Environment=PYTHONUNBUFFERED=1
+Environment=GPIOZERO_PIN_FACTORY=lgpio
+# Wait for the framebuffer to be ready after reboot.
+ExecStartPre=/bin/sleep 2
+ExecStart=/usr/bin/python3 /opt/cyberdeck-photobooth/photobooth_daemon.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
