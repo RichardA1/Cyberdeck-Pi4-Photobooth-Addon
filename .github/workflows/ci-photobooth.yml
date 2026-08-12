@@ -61,13 +61,16 @@ jobs:
           name: photobooth-screens
           path: preview/
           if-no-files-found: error
-
+          
       - name: test panel-daemon patcher on a synthetic file
         run: |
           # Build a fake daemon that matches the shape the patcher looks for,
           # so a bad edit to patch-panel-daemon.sh is caught in CI instead of
-          # on the deck.
-          cat > /tmp/fake_daemon.py <<'PY'
+          # on the deck. Put it in the workspace, not /tmp — Ubuntu 24's
+          # fs.protected_regular=2 blocks even root from writing to /tmp files
+          # owned by a different user, which is exactly what sudo hits here.
+          FAKE="$GITHUB_WORKSPACE/_ci_fake_daemon.py"
+          cat > "$FAKE" <<'PY'
           import os, time, threading
           LOWPOWER_STATE = "/run/cyberdeck-pi4/lowpower.state"
 
@@ -92,11 +95,9 @@ jobs:
                       pass
                   _stop.wait(REFRESH_SEC)
           PY
-          # Skip the root check in CI (no daemon actually runs).
-          sudo bash scripts/patch-panel-daemon.sh /tmp/fake_daemon.py
-          # Re-run should be a no-op.
-          sudo bash scripts/patch-panel-daemon.sh /tmp/fake_daemon.py | grep -q "already patched"
-          # And the patched file must still compile.
-          python -m py_compile /tmp/fake_daemon.py
-          grep -q PHOTOBOOTH_LOCK /tmp/fake_daemon.py
+          sudo bash scripts/patch-panel-daemon.sh "$FAKE"
+          sudo bash scripts/patch-panel-daemon.sh "$FAKE" | grep -q "already patched"
+          python -m py_compile "$FAKE"
+          grep -q PHOTOBOOTH_LOCK "$FAKE"
+          rm -f "$FAKE" "${FAKE}.bak.pre-photobooth"
           echo "patcher ok"
