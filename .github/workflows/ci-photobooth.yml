@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  lint-and-render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+
+      - name: set up python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: install runtime deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fonts-dejavu-core shellcheck
+          python -m pip install --upgrade pip
+          # picamera2 is not installable via pip and is not needed for these
+          # lint / render checks — the daemon imports it lazily.
+          pip install Pillow qrcode Flask paho-mqtt
+
+      - name: compile python
+        run: |
+          python -m py_compile \
+            src/photobooth_daemon.py \
+            src/screens.py \
+            src/gallery_server.py
+
+      - name: shell syntax check
+        run: |
+          bash -n config/button-aux.sh
+          bash -n scripts/install-photobooth.sh
+          bash -n scripts/patch-panel-daemon.sh
+
+      - name: shellcheck (informational)
+        continue-on-error: true
+        run: |
+          shellcheck -x \
+            config/button-aux.sh \
+            scripts/install-photobooth.sh \
+            scripts/patch-panel-daemon.sh
+
+      - name: render screens preview
+        run: |
+          mkdir -p preview
+          cd src && SCREENS_OUT="$GITHUB_WORKSPACE/preview" python3 screens.py
+
+      - name: upload screen previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: photobooth-screens
+          path: preview/
+          if-no-files-found: error
+
+      - name: test panel-daemon patcher on a synthetic file
+        run: |
+          # Build a fake daemon that matches the shape the patcher looks for,
+          # so a bad edit to patch-panel-daemon.sh is caught in CI instead of
+          # on the deck.
+          cat > /tmp/fake_daemon.py <<'PY'
+          import os, time, threading
+          LOWPOWER_STATE = "/run/cyberdeck-pi4/lowpower.state"
+
+          _stop = threading.Event()
+          _last_state = None
+          _state_lock = threading.Lock()
+          _overlay_until = 0
+          _halting = False
+          REFRESH_SEC = 5
+
+          class _BL:
+              is_lit = True
+          backlight = _BL()
+
+          def refresh_loop():
+              global _last_state
+              while not _stop.is_set():
+                  state = None
+                  if _halting:
+                      pass
+                  elif time.monotonic() >= _overlay_until and backlight.is_lit:
+                      pass
+                  _stop.wait(REFRESH_SEC)
+          PY
+          # Skip the root check in CI (no daemon actually runs).
+          sudo bash scripts/patch-panel-daemon.sh /tmp/fake_daemon.py
+          # Re-run should be a no-op.
+          sudo bash scripts/patch-panel-daemon.sh /tmp/fake_daemon.py | grep -q "already patched"
+          # And the patched file must still compile.
+          python -m py_compile /tmp/fake_daemon.py
+          grep -q PHOTOBOOTH_LOCK /tmp/fake_daemon.py
+          echo "patcher ok"
