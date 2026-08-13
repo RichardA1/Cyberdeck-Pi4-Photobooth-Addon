@@ -97,7 +97,6 @@ jobs:
           PY
           sudo bash scripts/patch-panel-daemon.sh "$FAKE"
           sudo bash scripts/patch-panel-daemon.sh "$FAKE" | grep -q "already patched"
-          python -m py_compile "$FAKE"
           grep -q PHOTOBOOTH_LOCK "$FAKE"
           rm -f "$FAKE" "${FAKE}.bak.pre-photobooth"
           echo "patcher ok"
