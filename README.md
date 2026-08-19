@@ -433,7 +433,6 @@ Runtime paths:
 /run/cyberdeck-pi4/photobooth.active   screen-lock flag
 ```
 
-```
 ## 9.  Frames (optional PNG overlays)
 
 Drop transparent PNGs into the frames directory to offer decorative overlays
@@ -491,9 +490,6 @@ timestamp.
     python3 tools/generate-example-frames.py
 
 PNGs land in `/tmp/frames3/`. Copy the ones you want to the deck as above.
-```
-
----
 
 ## 10. Uninstall
 
