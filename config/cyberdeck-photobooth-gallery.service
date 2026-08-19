@@ -1,8 +1,13 @@
 [Unit]
 Description=Cyberdeck Photobooth gallery web server
 Documentation=file:/opt/cyberdeck-photobooth/README.md
-After=network.target nginx.service
+# Only depend on nginx — the gallery reads from a manifest file, does not
+# need mosquitto or the panel. network-online.target is not useful on the
+# AP-only deck.
+After=nginx.service
 Wants=nginx.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -14,9 +19,14 @@ Group=www-data
 WorkingDirectory=/opt/cyberdeck-photobooth
 Environment=PYTHONUNBUFFERED=1
 Environment=SESSION_FILE=/var/lib/cyberdeck-photobooth/session/current.txt
+
+# Wait for nginx to actually be listening on :80 — nginx.service reporting
+# "started" doesn't guarantee the socket is up on cold boots.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do (echo >/dev/null; curl -fsS -o /dev/null http://127.0.0.1:80/ 2>/dev/null); [ $? -ne 7 ] && exit 0; sleep 1; done; exit 0'
+
 ExecStart=/usr/bin/python3 /opt/cyberdeck-photobooth/gallery_server.py
-Restart=on-failure
-RestartSec=3
+Restart=always
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target

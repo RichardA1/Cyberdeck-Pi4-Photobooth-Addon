@@ -176,8 +176,8 @@ either.
 The deck already has the base stack and the TFT panel addon installed:
 
 ```bash
-sudo systemctl is-active cyberdeck-pi4      # active
-sudo systemctl is-active cyberdeck-panel    # active
+systemctl is-active hostapd dnsmasq mosquitto nginx cyberdeck-panel
+# all: active
 ```
 
 Add this repo and run the installer:
@@ -433,9 +433,69 @@ Runtime paths:
 /run/cyberdeck-pi4/photobooth.active   screen-lock flag
 ```
 
+```
+## 9.  Frames (optional PNG overlays)
+
+Drop transparent PNGs into the frames directory to offer decorative overlays
+on the download page. Two folders, one for individual shots and one for the
+composited strip:
+
+    /var/lib/cyberdeck-photobooth/frames/
+    ├── shot/         one PNG per individual-shot overlay
+    │   ├── hub-hud.png
+    │   └── neon-border.png
+    └── strip/        one PNG per strip overlay
+        └── hub-hud.png
+
+The picker on the download page shows a dropdown per kind. When someone
+picks a frame, the shot thumbnails update live and the download buttons
+serve the composited version. Selections persist per browser (localStorage),
+so a returning phone sees its last choice. If no frames exist in either
+folder, the picker is hidden entirely.
+
+**Naming.** Filename minus `.png` becomes the frame's ID and display name.
+`wedding-vintage.png` → "Wedding Vintage". Names must be alphanumeric plus
+`-` or `_` (no spaces, no unicode) — anything else is silently skipped, so
+you can drop a `README.txt` in the folder without breaking the picker.
+
+**Sizing.** Frames are stretched to the exact photo dimensions with no
+aspect preservation (that's what makes the picker "just work" regardless of
+resolution). For crisp edges, design your PNG at the native output size:
+
+- Shot frames: the camera's native aspect. With default `STILL_SIZE=2028x1520`,
+  design at 2028×1520.
+- Strip frames: the composited strip's dimensions. With default `STRIP_WIDTH=900`
+  and `STRIP_MARGIN=24`, the strip is 948×2121.
+
+**Ownership.** The gallery service runs as `www-data`. The frames
+directories are created with `chgrp www-data` by the installer, but PNGs
+you drop in later need to be at least group-readable:
+
+    sudo install -m 0664 -g www-data my-frame.png \
+        /var/lib/cyberdeck-photobooth/frames/shot/my-frame.png
+
+No service restart needed — the picker reads the folder on every page load.
+
+**How it works.** The originals under `/var/lib/cyberdeck-photobooth/photos/`
+and `/strips/` are never modified. When a URL includes `?frame=hub-hud`,
+the gallery loads the source JPEG, alpha-composites the frame PNG over it,
+and returns the JPEG bytes. Results are LRU-cached in memory (64 entries,
+keyed on source path + mtime + frame name), so repeat requests for the same
+combination are near-free. A new capture session invalidates cache entries
+for old sessions automatically because the filenames include the session
+timestamp.
+
+**Example frames.** `tools/generate-example-frames.py` produces a cyberpunk
+"hub-hud" frame in both sizes. Run it anywhere Pillow is installed:
+
+    python3 tools/generate-example-frames.py
+
+PNGs land in `/tmp/frames3/`. Copy the ones you want to the deck as above.
+```
+
 ---
 
-## 9. Uninstall
+## 10. Uninstall
 
 ```bash
 sudo systemctl disable --now cyberdeck-photobooth cyberdeck-photobooth-gallery
@@ -444,8 +504,8 @@ sudo rm /etc/systemd/system/cyberdeck-photobooth-gallery.service
 sudo rm -rf /opt/cyberdeck-photobooth /var/lib/cyberdeck-photobooth
 sudo rm /etc/nginx/snippets/cyberdeck-photobooth.conf
 # restore the base nginx site and the base panel daemon from their backups:
-sudo mv /etc/nginx/sites-enabled/cyberdeck.bak.pre-photobooth \
-        /etc/nginx/sites-enabled/cyberdeck
+sudo mv /etc/cyberdeck-pi4/nginx-cyberdeck.bak.pre-photobooth \
+                  /etc/nginx/sites-enabled/cyberdeck
 sudo mv /opt/cyberdeck-pi4/tft/button_daemon.py.bak.pre-photobooth \
         /opt/cyberdeck-pi4/tft/button_daemon.py
 sudo systemctl reload nginx

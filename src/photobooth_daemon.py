@@ -73,12 +73,15 @@ CONF_PATH = os.environ.get(
 
 
 def load_conf(path=CONF_PATH):
+    """Parse a KEY=value config. '#' is a comment only when it starts the
+    line — inline '#' is preserved so values like STRIP_BG=#ffffff or a
+    password containing '#' aren't silently truncated."""
     conf = {}
     try:
         with open(path) as fh:
-            for line in fh:
-                line = line.split("#", 1)[0].strip()
-                if not line or "=" not in line:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
                     continue
                 k, v = line.split("=", 1)
                 conf[k.strip()] = v.strip().strip('"').strip("'")
@@ -257,9 +260,24 @@ class Camera:
 # --------------------------------------------------------------------------
 # capture session
 # --------------------------------------------------------------------------
-def _hex_to_rgb(h):
-    h = h.lstrip("#")
-    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+def _hex_to_rgb(h, default=(255, 255, 255)):
+    """Accept '#ffffff', 'ffffff', 'FFFFFF', or empty/None → default.
+
+    Historically this crashed on empty strings because an older version of
+    load_conf() treated '#' as an inline comment marker, so 'STRIP_BG=#ffffff'
+    arrived here as ''. The parser is fixed, but keep the tolerance here too:
+    env-var overrides, typos, and future config drift can all still produce
+    junk, and a photobooth strip with a fallback white background is much
+    better UX than a full session failing on the composite step."""
+    if not h:
+        return default
+    h = h.strip().lstrip("#")
+    if len(h) != 6:
+        return default
+    try:
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except ValueError:
+        return default
 
 
 def capture_session(cam: Camera, client):
@@ -366,7 +384,14 @@ def main_loop(cam, client):
 # MQTT plumbing
 # --------------------------------------------------------------------------
 def build_mqtt():
-    client = mqtt.Client(client_id="cyberdeck-photobooth", clean_session=True)
+    # VERSION1 keeps the old callback signatures (on_connect(c, u, f, rc),
+    # on_message(c, u, msg)) — passing it explicitly silences the
+    # deprecation warning without rewriting the callbacks.
+    client = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION1,
+        client_id="cyberdeck-photobooth",
+        clean_session=True,
+    )
 
     def on_connect(c, _u, _f, rc):
         log.info("mqtt connected rc=%s", rc)

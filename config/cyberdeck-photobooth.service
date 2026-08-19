@@ -1,23 +1,46 @@
 [Unit]
 Description=Cyberdeck Photobooth capture daemon
 Documentation=file:/opt/cyberdeck-photobooth/README.md
-# The daemon writes to the same framebuffer the panel does, so it must come
-# up after cyberdeck-panel.service. It reads from mosquitto for its trigger
-# but does not require it — the connect loop retries.
-After=network-online.target cyberdeck-panel.service mosquitto.service
-Wants=cyberdeck-panel.service mosquitto.service
+# Only order after mosquitto — we need its broker for the trigger topic.
+# Deliberately NOT ordered after cyberdeck-panel.service: the base panel
+# unit declares After=multi-user.target which creates a boot-time ordering
+# cycle (multi-user wants us -> we want panel -> panel waits for
+# multi-user). Systemd resolves cycles by silently dropping one job at
+# boot; we lost that coin flip and ended up not running.
+#
+# The panel and photobooth coordinate via the /run/cyberdeck-pi4/photobooth.active
+# lock file, not startup ordering. Either service can come up first; the
+# panel skips its refresh whenever the lock file exists, and the photobooth
+# creates/removes the lock around each session. No race.
+After=mosquitto.service
+Wants=mosquitto.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=simple
-# Root because we write to /dev/fb0 and to /run/cyberdeck-pi4/.
 User=root
 WorkingDirectory=/opt/cyberdeck-photobooth
 Environment=PYTHONUNBUFFERED=1
 Environment=GPIOZERO_PIN_FACTORY=lgpio
-# Wait for the framebuffer to be ready after reboot.
-ExecStartPre=/bin/sleep 2
+
+# Real readiness gates, not a blind sleep. At cold boot each of these can
+# take several seconds to appear even after the systemd unit that owns them
+# reports "started" — the underlying kernel drivers finish enumerating
+# slightly later. Poll up to 30 s each; fail fast if genuinely missing.
+#
+# The mosquitto probe uses mosquitto_pub for a real broker round-trip,
+# not `/dev/tcp/...` — that's a bash-ism and /bin/sh (dash on Debian)
+# doesn't implement it.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do [ -e /dev/fb0 ]    && exit 0; sleep 1; done; echo "/dev/fb0 never appeared" >&2; exit 1'
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do [ -e /dev/video0 ] && exit 0; sleep 1; done; echo "camera /dev/video0 never appeared" >&2; exit 1'
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do mosquitto_pub -h 127.0.0.1 -p 1883 -t cyberdeck/photobooth/_ready -m ping -q 0 >/dev/null 2>&1 && exit 0; sleep 1; done; echo "mosquitto not accepting publishes" >&2; exit 1'
+
 ExecStart=/usr/bin/python3 /opt/cyberdeck-photobooth/photobooth_daemon.py
-Restart=on-failure
+
+# 'always' catches the silent-clean-exit case (some C-level driver errors
+# in picamera2 exit 0 rather than raising a Python exception).
+Restart=always
 RestartSec=5
 TimeoutStopSec=15
 

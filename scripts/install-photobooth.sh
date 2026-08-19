@@ -18,6 +18,10 @@ CONF="$ETC/photobooth.conf"
 AUX_HOOK="$ETC/button-aux.sh"
 NGINX_SITE=/etc/nginx/sites-enabled/cyberdeck
 NGINX_SNIPPET=/etc/nginx/snippets/cyberdeck-photobooth.conf
+# Backup path for the pre-photobooth nginx site. IMPORTANT: this must NOT
+# live under /etc/nginx/sites-enabled/ — nginx loads every file there and
+# a second "listen 80 default_server" makes it refuse to start.
+NGINX_SITE_BAK="$ETC/nginx-cyberdeck.bak.pre-photobooth"
 
 need_root() { [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }; }
 log() { echo "[install] $*"; }
@@ -50,11 +54,21 @@ self_check() {
             _c WARN "$u.service not active — see: journalctl -u $u -n30"
         fi
     done
-    if curl -fsS -o /dev/null http://127.0.0.1:8081/health 2>/dev/null; then
+    if curl -fsS -o /dev/null http://127.0.0.1:8088/health 2>/dev/null; then
         _c ok "gallery health endpoint reachable"
     else
-        _c WARN "gallery health endpoint not responding on :8081"
+        _c WARN "gallery health endpoint not responding on :8088"
     fi
+    # Frames directories — present if the installer has been run since the
+    # frames feature was added, absent on old installs (which is fine —
+    # the picker just stays hidden).
+    for k in shot strip; do
+        if [ -d "$LIB/frames/$k" ]; then
+            _c ok "frames dir: $LIB/frames/$k"
+        else
+            _c WARN "frames dir missing: $LIB/frames/$k"
+        fi
+    done
 
     if [ "$ok" -eq 0 ]; then echo "==> self-check passed"; else echo "==> self-check found issues"; fi
     return "$ok"
@@ -112,7 +126,6 @@ if [ -f "$AUX_HOOK" ] && ! grep -q "cyberdeck/photobooth/cmd" "$AUX_HOOK"; then
 fi
 install -m 0755 "$REPO_DIR"/config/button-aux.sh "$AUX_HOOK"
 
-```bash
 # ---------------------------------------------------------------------------
 # 5. data directories — chgrp www-data so the gallery service can read
 # ---------------------------------------------------------------------------
@@ -120,9 +133,10 @@ log "5/9  data directories under $LIB"
 install -d -m 2775 -g www-data "$LIB/photos"
 install -d -m 2775 -g www-data "$LIB/strips"
 install -d -m 2775 -g www-data "$LIB/session"
+# Frames directories — see docs/README §10. Drop PNGs into these to
+# enable the frame picker on the download page.
 install -d -m 2775 -g www-data "$LIB/frames/shot"
 install -d -m 2775 -g www-data "$LIB/frames/strip"
-```
 
 # The panel daemon already owns /run/cyberdeck-pi4/; we just need it to exist.
 install -d -m 0755 /run/cyberdeck-pi4 || true
@@ -144,9 +158,12 @@ install -m 0644 "$REPO_DIR"/config/nginx-photobooth.conf "$NGINX_SNIPPET"
 
 if [ -f "$NGINX_SITE" ]; then
     if ! grep -q "cyberdeck-photobooth.conf" "$NGINX_SITE"; then
-        cp -a "$NGINX_SITE" "${NGINX_SITE}.bak.pre-photobooth"
+        # Backup goes to /etc/cyberdeck-pi4/ — NOT sites-enabled/ where
+        # nginx would try to load it as an additional server and error on
+        # "duplicate default server for 0.0.0.0:80".
+        cp -a "$NGINX_SITE" "$NGINX_SITE_BAK"
+        log "   backed up existing site to $NGINX_SITE_BAK"
         # Insert the include just before the existing "location / {" line.
-        # Using a marker guarantees we do not touch anything else.
         sed -i '0,/location \/ {/{s|location \/ {|include /etc/nginx/snippets/cyberdeck-photobooth.conf;\n    location / {|}' \
             "$NGINX_SITE"
         log "   added include to $NGINX_SITE"
@@ -182,3 +199,6 @@ echo "…or press the AUX button (GPIO 22)."
 echo
 echo "Follow the daemon:  journalctl -u cyberdeck-photobooth -f"
 echo "Re-run health checks: sudo $0 --check"
+echo
+echo "Optional: drop PNG overlays into /var/lib/cyberdeck-photobooth/frames/"
+echo "  { shot, strip }/ to enable the frame picker. See README §10."
