@@ -86,6 +86,7 @@ mkdir -p "$INSTALL_ROOT/templates"
 install -m 0755 "$REPO_DIR"/src/photobooth_daemon.py "$INSTALL_ROOT"/photobooth_daemon.py
 install -m 0755 "$REPO_DIR"/src/gallery_server.py    "$INSTALL_ROOT"/gallery_server.py
 install -m 0644 "$REPO_DIR"/src/screens.py           "$INSTALL_ROOT"/screens.py
+install -m 0644 "$REPO_DIR"/src/framer.py            "$INSTALL_ROOT"/framer.py
 install -m 0644 "$REPO_DIR"/src/templates/gallery.html "$INSTALL_ROOT"/templates/gallery.html
 install -m 0644 "$REPO_DIR"/README.md                "$INSTALL_ROOT"/README.md 2>/dev/null || true
 
@@ -111,6 +112,7 @@ if [ -f "$AUX_HOOK" ] && ! grep -q "cyberdeck/photobooth/cmd" "$AUX_HOOK"; then
 fi
 install -m 0755 "$REPO_DIR"/config/button-aux.sh "$AUX_HOOK"
 
+```bash
 # ---------------------------------------------------------------------------
 # 5. data directories — chgrp www-data so the gallery service can read
 # ---------------------------------------------------------------------------
@@ -118,6 +120,9 @@ log "5/9  data directories under $LIB"
 install -d -m 2775 -g www-data "$LIB/photos"
 install -d -m 2775 -g www-data "$LIB/strips"
 install -d -m 2775 -g www-data "$LIB/session"
+install -d -m 2775 -g www-data "$LIB/frames/shot"
+install -d -m 2775 -g www-data "$LIB/frames/strip"
+```
 
 # The panel daemon already owns /run/cyberdeck-pi4/; we just need it to exist.
 install -d -m 0755 /run/cyberdeck-pi4 || true
