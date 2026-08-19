@@ -491,7 +491,86 @@ timestamp.
 
 PNGs land in `/tmp/frames3/`. Copy the ones you want to the deck as above.
 
-## 10. Uninstall
+## 10. Samba share (optional — drag frames from your PC)
+
+If you'd rather drop frame PNGs by dragging them from File Explorer than by
+`scp`+`chmod`, there's an optional Samba addon. It exposes the entire
+photobooth data directory as a network share on the AP:
+
+    \\192.168.4.1\photobooth   →   /var/lib/cyberdeck-photobooth/
+
+You'll also get read/write access to `photos/` and `strips/` as a bonus,
+so you can browse past captures or bulk-delete without SSHing in.
+
+### Install
+
+```bash
+cd ~/cyberdeck-photobooth
+sudo ./scripts/install-samba-share.sh
+```
+
+The script installs Samba, adds a system user `photobooth` (no shell, no
+home), prompts you for a **Samba password** (this is a separate secret from
+the WiFi password), writes a share config, and starts smbd. Whole thing
+takes ~30 seconds.
+
+### Connect
+
+Any device on the Cyberdeck WiFi:
+
+- **Windows File Explorer** — type `\\192.168.4.1\photobooth` in the
+  address bar. Prompted for username (`photobooth`) and the password you
+  just set. Tick "Remember my credentials" and it just works from then on.
+- **macOS Finder** — ⌘K → `smb://192.168.4.1/photobooth` → same credentials.
+- **Linux GNOME Files** — Ctrl+L → `smb://192.168.4.1/photobooth`.
+- **Android** — needs a third-party SMB client (Solid Explorer, X-plore).
+  Server: `192.168.4.1`, share: `photobooth`.
+
+Navigate to `frames/shot/` or `frames/strip/` and drag PNGs in. No service
+restart needed — the picker on the download page reads the folder on every
+page load.
+
+### Why it's safe
+
+- **Password-protected** — even though the WiFi is already password-gated,
+  a party guest who joined for photos shouldn't be able to delete strips
+  or upload garbage. Two-secret model is cheap.
+- **AP interface only** — auto-detected from `hostapd.conf`. Samba binds
+  only there, so it's not exposed on your home LAN if you SSH into the deck
+  over ethernet.
+- **`force user = www-data`** — every file uploaded via SMB is automatically
+  owned by `www-data`, so the gallery service can read new frames the
+  instant they land. No manual `chgrp` needed.
+
+### Verify / manage
+
+```bash
+sudo ./scripts/install-samba-share.sh --check     # health check
+sudo smbpasswd photobooth                          # change the password
+sudo ./scripts/install-samba-share.sh --uninstall  # remove share + user
+```
+
+The uninstall keeps the Samba package itself; `sudo apt-get purge samba`
+if you also want that gone.
+
+### Gotchas
+
+- **Windows caches credentials aggressively.** If you change the samba
+  password, Windows may keep trying the old one and lock the account out.
+  Fix: Control Panel → Credential Manager → Windows Credentials → find
+  the `192.168.4.1` entry → Remove. Reconnect and enter the new password.
+
+- **SMB1 is disabled on modern Windows.** Not an issue here — the config
+  forces `SMB2` minimum — but if you see "protocol not supported" errors,
+  you probably have a very old client (Windows XP, some embedded devices).
+
+- **Storage grows over time.** The gallery only cares about the *current*
+  session (per `session/current.txt`), but old captures pile up in
+  `photos/` and `strips/`. Via Samba, deleting old sessions is a
+  drag-select-Delete operation. Just don't touch the currently-shown
+  session or the gallery page will 404.
+
+## 11. Uninstall
 
 ```bash
 sudo systemctl disable --now cyberdeck-photobooth cyberdeck-photobooth-gallery
