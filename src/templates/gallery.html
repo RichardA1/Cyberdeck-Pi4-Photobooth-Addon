@@ -44,6 +44,50 @@
       margin-top: 4px;
     }
 
+    .frame-picker {
+      max-width: 480px;
+      margin: 0 auto 20px;
+      padding: 14px 16px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--cyan);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .frame-picker label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--cyan);
+    }
+    .frame-picker select {
+      flex: 1;
+      max-width: 60%;
+      padding: 8px 10px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font: inherit;
+      font-size: 14px;
+      appearance: none;
+      background-image:
+        linear-gradient(45deg, transparent 50%, var(--cyan) 50%),
+        linear-gradient(135deg, var(--cyan) 50%, transparent 50%);
+      background-position:
+        calc(100% - 16px) center,
+        calc(100% - 10px) center;
+      background-size: 6px 6px, 6px 6px;
+      background-repeat: no-repeat;
+      padding-right: 30px;
+    }
+
     .strip {
       max-width: 480px;
       margin: 0 auto 24px;
@@ -160,26 +204,139 @@
 </header>
 
 {% if session %}
+  <!-- Frame picker. Hidden by default; the JS at the bottom unhides it if
+       the /frames endpoint reports any frames available. Each row hides
+       itself individually if that kind has no frames. -->
+  <div class="frame-picker" id="frame-picker" hidden>
+    <label id="row-shot-frame">
+      <span>Photo frame</span>
+      <select id="shot-frame"><option value="">None</option></select>
+    </label>
+    <label id="row-strip-frame">
+      <span>Strip frame</span>
+      <select id="strip-frame"><option value="">None</option></select>
+    </label>
+  </div>
+
   <div class="strip">
     {% for shot in session.shots %}
       <figure>
-        <img src="{{ url_for('shot', name=shot.name) }}" alt="Shot {{ loop.index }}" loading="lazy">
+        <img data-shot="{{ shot.name }}"
+             src="{{ url_for('shot', name=shot.name) }}"
+             alt="Shot {{ loop.index }}" loading="lazy">
         <figcaption>#{{ loop.index }}</figcaption>
       </figure>
     {% endfor %}
   </div>
 
   <div class="actions">
-    <a class="primary" href="{{ url_for('strip') }}" download>Download strip</a>
-    <a href="{{ url_for('zip_all') }}" download>Download all (ZIP)</a>
+    <a class="primary" id="strip-download"
+       href="{{ url_for('strip') }}" download>Download strip</a>
+    <a id="zip-download"
+       href="{{ url_for('zip_all') }}" download>Download all (ZIP)</a>
     <div class="row">
       {% for shot in session.shots %}
-        <a href="{{ url_for('shot', name=shot.name) }}" download="{{ shot.name }}">
+        <a data-shot-download="{{ shot.name }}"
+           href="{{ url_for('shot', name=shot.name) }}"
+           download="{{ shot.name }}">
           Photo {{ loop.index }}
         </a>
       {% endfor %}
     </div>
   </div>
+
+  <script>
+  (async function() {
+    // Everything here is progressive — if /frames 404s or the browser is
+    // ancient, the page still works fine without a picker.
+    const framesUrl = "{{ url_for('frames') }}";
+
+    let frames;
+    try {
+      const r = await fetch(framesUrl, { cache: "no-store" });
+      if (!r.ok) return;
+      frames = await r.json();
+    } catch (e) {
+      return;
+    }
+    if (!frames || (!frames.shot.length && !frames.strip.length)) return;
+
+    const picker  = document.getElementById("frame-picker");
+    const shotSel = document.getElementById("shot-frame");
+    const stripSel = document.getElementById("strip-frame");
+
+    // Human-friendly labels: "wedding-vintage" → "Wedding Vintage"
+    const label = (s) => s.replace(/[-_]+/g, " ")
+                         .replace(/\b\w/g, (c) => c.toUpperCase());
+
+    const populate = (sel, names) => {
+      names.forEach((n) => {
+        const opt = document.createElement("option");
+        opt.value = n;
+        opt.textContent = label(n);
+        sel.appendChild(opt);
+      });
+    };
+    populate(shotSel, frames.shot);
+    populate(stripSel, frames.strip);
+
+    if (!frames.shot.length)  document.getElementById("row-shot-frame").hidden  = true;
+    if (!frames.strip.length) document.getElementById("row-strip-frame").hidden = true;
+    picker.hidden = false;
+
+    // URL surgery that works whether the page is served at /, /photobooth/,
+    // or anywhere else — no hardcoded prefixes.
+    const setParam = (href, key, val) => {
+      const u = new URL(href, window.location.href);
+      if (val) u.searchParams.set(key, val);
+      else     u.searchParams.delete(key);
+      return u.pathname + (u.search || "");
+    };
+
+    const applySelection = () => {
+      const sf  = shotSel.value;
+      const stf = stripSel.value;
+
+      // Shot previews (thumbnails) and per-shot download links: same URL
+      // shape, both take ?frame=X.
+      document.querySelectorAll("img[data-shot]").forEach((img) => {
+        img.src = setParam(img.src, "frame", sf);
+      });
+      document.querySelectorAll("a[data-shot-download]").forEach((a) => {
+        a.href = setParam(a.href, "frame", sf);
+      });
+
+      // Strip and ZIP download links — separate key names, ZIP takes both.
+      const sd = document.getElementById("strip-download");
+      if (sd) sd.href = setParam(sd.href, "frame", stf);
+
+      const zd = document.getElementById("zip-download");
+      if (zd) {
+        let href = setParam(zd.href, "shot_frame",  sf);
+        href     = setParam(href,    "strip_frame", stf);
+        zd.href  = href;
+      }
+
+      // Persist per-browser. Old browsers without localStorage silently no-op.
+      try {
+        localStorage.setItem("cyberdeck.shotFrame",  sf);
+        localStorage.setItem("cyberdeck.stripFrame", stf);
+      } catch (e) { /* private mode etc. */ }
+    };
+
+    // Restore prior selection — but only if that frame still exists on disk.
+    try {
+      const savedShot  = localStorage.getItem("cyberdeck.shotFrame")  || "";
+      const savedStrip = localStorage.getItem("cyberdeck.stripFrame") || "";
+      if (frames.shot.includes(savedShot))   shotSel.value  = savedShot;
+      if (frames.strip.includes(savedStrip)) stripSel.value = savedStrip;
+    } catch (e) { /* ignore */ }
+
+    shotSel.addEventListener("change", applySelection);
+    stripSel.addEventListener("change", applySelection);
+    applySelection();
+  })();
+  </script>
 {% else %}
   <div class="empty">
     <div class="big">Waiting</div>
